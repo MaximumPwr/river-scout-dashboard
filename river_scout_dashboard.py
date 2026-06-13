@@ -38,55 +38,73 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-/* River card container */
-.river-card {
-    border-left: 5px solid #555;
-    background: #1a1a2e;
-    border-radius: 8px;
-    padding: 14px 18px 10px 18px;
-    margin-bottom: 12px;
+/* ── Preview card (compact square) ── */
+.preview-card {
+    border-radius: 12px;
+    border-top: 4px solid #555;
+    background: #1e293b;
+    padding: 16px 16px 12px 16px;
+    min-height: 220px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
 }
-.river-card.runnable     { border-color: #00c853; }
-.river-card.marginal     { border-color: #ffd600; }
-.river-card.not-runnable { border-color: #d50000; }
+.preview-card.runnable     { border-color: #00c853; }
+.preview-card.marginal     { border-color: #ffd600; }
+.preview-card.not-runnable { border-color: #d50000; }
 
-/* Confidence badge pill */
+.pc-name    { font-size: 1.0rem; font-weight: 700; color: #f1f5f9; margin-bottom: 2px; }
+.pc-section { font-size: 0.72rem; color: #64748b; margin-bottom: 12px;
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-stage   { font-size: 2.0rem; font-weight: 800; color: #f1f5f9; line-height: 1.1; }
+.pc-trend   { font-size: 0.85rem; font-weight: 400; color: #94a3b8; }
+.pc-flow    { font-size: 0.85rem; color: #94a3b8; margin-bottom: 10px; }
+.pc-take    { font-size: 0.78rem; color: #cbd5e1; line-height: 1.4;
+              overflow: hidden; display: -webkit-box;
+              -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.pc-footer  { margin-top: 10px; }
+
+/* ── Expanded detail view ── */
+.expanded-view {
+    border-radius: 12px;
+    border: 2px solid #334155;
+    background: #0f172a;
+    padding: 20px 24px 16px 24px;
+    margin-bottom: 20px;
+}
+.ev-name    { font-size: 1.3rem; font-weight: 800; color: #f1f5f9; }
+.ev-section { font-size: 0.82rem; color: #64748b; margin-bottom: 4px; }
+.ev-flags   { font-size: 0.75rem; color: #f59e0b; }
+
+/* ── Confidence pill ── */
 .conf-pill {
     display: inline-block;
     border-radius: 999px;
     padding: 2px 10px;
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     font-weight: 700;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     vertical-align: middle;
     margin-left: 6px;
 }
 .conf-pill.high   { background: #00c853; color: #000; }
 .conf-pill.medium { background: #ffd600; color: #000; }
-.conf-pill.low    { background: #555;    color: #ddd; }
+.conf-pill.low    { background: #475569; color: #e2e8f0; }
 
-/* Pro upgrade banner */
-.pro-banner {
-    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
-    border-radius: 8px;
-    padding: 10px 16px;
-    margin: 4px 0 2px 0;
-    font-size: 0.82rem;
-    color: white;
-    line-height: 1.4;
-}
-
-/* River header text */
-.river-header {
-    font-size: 1.0rem;
+/* ── Viability badge ── */
+.viability-badge {
+    display: inline-block;
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 0.72rem;
     font-weight: 700;
-    margin-bottom: 2px;
+    letter-spacing: 0.05em;
 }
-.river-sub {
-    font-size: 0.78rem;
-    color: #94a3b8;
-    margin-bottom: 8px;
-}
+.viability-badge.runnable     { background: #052e16; color: #00c853; border: 1px solid #00c853; }
+.viability-badge.marginal     { background: #1c1a00; color: #ffd600; border: 1px solid #ffd600; }
+.viability-badge.not-runnable { background: #2d0000; color: #ff5252; border: 1px solid #ff5252; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -104,6 +122,8 @@ if "tier2_results" not in st.session_state:
     st.session_state.tier2_results = {}  # river_id → str
 if "tier2_loading" not in st.session_state:
     st.session_state.tier2_loading = set()  # river_ids currently loading Tier-2
+if "expanded_river_id" not in st.session_state:
+    st.session_state.expanded_river_id = None  # river_id of the open detail view
 
 _CACHE_TTL_SECONDS = 15 * 60  # 15 minutes
 
@@ -168,135 +188,167 @@ def _tier1_key(e: dict) -> tuple:
     )
 
 
-# ── River card renderer ───────────────────────────────────────────────────────
+# ── River card renderers ──────────────────────────────────────────────────────
 
-def render_river_card(e: dict, t1: dict, css_class: str) -> None:
-    """Render a full telemetry card for one river section."""
+def _card_common(e: dict, t1: dict) -> dict:
+    """Extract common fields used by both preview and expanded views."""
     gauge = e["gauge"]
     weather = e["weather"]
     eng = e["engine_result"]
-    river_id = e["river_id"]
+    viability = t1.get("viability", "not_runnable")
+    return {
+        "river_id":    e["river_id"],
+        "river_name":  gauge.get("river_name", e["river_id"]),
+        "section":     gauge.get("section", ""),
+        "stage_ft":    gauge.get("stage_ft"),
+        "flow_cfs":    gauge.get("flow_cfs"),
+        "trend":       gauge.get("trend"),
+        "run_min":     gauge.get("run_min_ft"),
+        "run_max":     gauge.get("run_max_ft"),
+        "projected":   eng.get("projected_stage_ft"),
+        "horizon":     eng.get("horizon_days", 0),
+        "confidence":  t1.get("confidence_score", "low"),
+        "viability":   viability,
+        "short_take":  t1.get("short_take", ""),
+        "aw_url":      gauge.get("aw_url") or "",
+        "dam_controlled": gauge.get("dam_controlled", False),
+        "is_corr":     gauge.get("is_correlation_gauge", False),
+        "gauge_status": gauge.get("gauge_status", "error"),
+        "cc":          weather.get("current_conditions", {}),
+        "precip_24":   weather.get("precip_last_24hr_in"),
+        "history":     gauge.get("stage_history_24hr", []),
+        "gauge":       gauge,
+        "weather":     weather,
+        "eng":         eng,
+    }
 
-    river_name = gauge.get("river_name", river_id)
-    section = gauge.get("section", "")
-    stage_ft = gauge.get("stage_ft")
-    flow_cfs = gauge.get("flow_cfs")
-    trend = gauge.get("trend")
-    run_min = gauge.get("run_min_ft")
-    run_max = gauge.get("run_max_ft")
-    projected = eng.get("projected_stage_ft")
-    horizon = eng.get("horizon_days", 0)
-    confidence = t1.get("confidence_score", "low")
-    short_take = t1.get("short_take", "")
-    aw_url = gauge.get("aw_url") or ""
-    dam_controlled = gauge.get("dam_controlled", False)
-    is_corr = gauge.get("is_correlation_gauge", False)
-    gauge_status = gauge.get("gauge_status", "error")
-    cc = weather.get("current_conditions", {})
 
-    # Flags
+def render_preview_card(e: dict, t1: dict, css_class: str) -> None:
+    """Compact square preview card — shown in the 3-column grid."""
+    d = _card_common(e, t1)
+    river_id = d["river_id"]
+
+    stage_str  = f"{d['stage_ft']:.2f} ft" if d["stage_ft"] is not None else "N/A"
+    flow_str   = f"{int(d['flow_cfs']):,} CFS" if d["flow_cfs"] is not None else "N/A"
+    trend_icon = {"rising": "↑", "falling": "↓", "steady": "→"}.get(d["trend"] or "", "—")
+    take_clip  = (d["short_take"][:110] + "…") if len(d["short_take"]) > 110 else d["short_take"]
+    v_label    = {"runnable": "RUNNABLE", "marginal": "WATCH", "not_runnable": "NOT RUNNING"}.get(d["viability"], "UNKNOWN")
+    pill_html  = f'<span class="conf-pill {d["confidence"]}">{d["confidence"].upper()}</span>'
+    badge_html = f'<span class="viability-badge {css_class.replace("-", "_").replace("_runnable","runnable")}">{v_label}</span>'
+
+    st.markdown(f"""
+<div class="preview-card {css_class}">
+  <div>
+    <div class="pc-name">{d["river_name"]}</div>
+    <div class="pc-section">{d["section"]}</div>
+  </div>
+  <div>
+    <div class="pc-stage">{stage_str} <span class="pc-trend">{trend_icon}</span></div>
+    <div class="pc-flow">{flow_str}</div>
+  </div>
+  <div class="pc-take">{take_clip}</div>
+  <div class="pc-footer">{badge_html} {pill_html}</div>
+</div>
+""", unsafe_allow_html=True)
+
+    is_expanded = st.session_state.expanded_river_id == river_id
+    btn_label = "▲ Close" if is_expanded else "▼ Details"
+    if st.button(btn_label, key=f"expand_{river_id}", use_container_width=True):
+        st.session_state.expanded_river_id = None if is_expanded else river_id
+        st.rerun()
+
+
+def render_expanded_card(e: dict, t1: dict, css_class: str) -> None:
+    """Full-width expanded detail view with tall hydrograph."""
+    d = _card_common(e, t1)
+    river_id = d["river_id"]
+    gauge    = d["gauge"]
+    weather  = d["weather"]
+    eng      = d["eng"]
+
     flag_parts = []
-    if dam_controlled:
-        flag_parts.append("dam-controlled")
-    if is_corr:
-        flag_parts.append("correlation gauge")
-    if gauge_status == "ice":
-        flag_parts.append("⚠️ ICE REPORTED")
-    elif gauge_status == "stale":
-        flag_parts.append("⚠️ stale data")
-    flag_str = f" · {' · '.join(flag_parts)}" if flag_parts else ""
+    if d["dam_controlled"]: flag_parts.append("dam-controlled")
+    if d["is_corr"]:        flag_parts.append("correlation gauge")
+    if d["gauge_status"] == "ice":   flag_parts.append("⚠️ ICE REPORTED")
+    elif d["gauge_status"] == "stale": flag_parts.append("⚠️ stale data")
+    flag_html = f'<div class="ev-flags">{" · ".join(flag_parts)}</div>' if flag_parts else ""
 
-    pill_class = confidence  # "high" | "medium" | "low"
-    pill_html = f'<span class="conf-pill {pill_class}">{confidence.upper()}</span>'
+    pill_html = f'<span class="conf-pill {d["confidence"]}">{d["confidence"].upper()}</span>'
 
-    # Card HTML header
-    st.markdown(
-        f'<div class="river-card {css_class}">'
-        f'<div class="river-header">{river_name}{pill_html}</div>'
-        f'<div class="river-sub">{section}{flag_str}</div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(f"""
+<div class="expanded-view">
+  <div class="ev-name">{d["river_name"]} {pill_html}</div>
+  <div class="ev-section">{d["section"]}</div>
+  {flag_html}
+</div>
+""", unsafe_allow_html=True)
 
-    # Three-column layout: [telemetry | hydrograph | weather]
-    col_telem, col_hydro, col_wx = st.columns([1, 2, 1])
+    # Telemetry row
+    t1c, t2c, t3c, t4c = st.columns(4)
+    with t1c:
+        stage_str = f"{d['stage_ft']:.2f} ft" if d["stage_ft"] is not None else "N/A"
+        st.metric("Stage", stage_str)
+    with t2c:
+        flow_str = f"{int(d['flow_cfs']):,}" if d["flow_cfs"] is not None else "N/A"
+        st.metric("Flow (CFS)", flow_str)
+    with t3c:
+        trend_label = {"rising": "↑ Rising", "falling": "↓ Falling", "steady": "→ Steady"}.get(d["trend"] or "", "Unknown")
+        st.metric("Trend", trend_label)
+    with t4c:
+        temp = d["cc"].get("temperature_f")
+        desc = d["cc"].get("weather_description") or ""
+        st.metric("Weather", f"{temp}°F" if temp else "N/A", help=desc)
 
-    with col_telem:
-        trend_arrow = {"rising": "↑ Rising", "falling": "↓ Falling", "steady": "→ Steady"}.get(
-            trend or "", "— Unknown"
-        )
-        stage_str = f"{stage_ft:.2f} ft" if stage_ft is not None else "N/A"
-        flow_str = f"{int(flow_cfs):,} CFS" if flow_cfs is not None else "N/A"
-        st.markdown(f"**Stage:** {stage_str}  \n**Flow:** {flow_str}  \n**Trend:** {trend_arrow}")
+    # Run window progress bar
+    if d["stage_ft"] is not None and d["run_min"] is not None and d["run_max"] is not None:
+        window = d["run_max"] - d["run_min"]
+        if window > 0:
+            frac = max(0.0, min(1.0, (d["stage_ft"] - d["run_min"]) / window))
+            st.progress(frac)
+            proj_str = f"  ·  Projected Day +{d['horizon']}: **{d['projected']:.2f} ft**" if d["horizon"] > 0 and d["projected"] is not None else ""
+            st.caption(f"Run window: {d['run_min']} – {d['run_max']} ft{proj_str}")
 
-        if horizon > 0 and projected is not None:
-            st.caption(f"Projected Day +{horizon}: **{projected:.2f} ft**")
-        elif horizon > 0:
-            st.caption(f"Day +{horizon} projection unavailable")
-
-        # Run window progress bar
-        if stage_ft is not None and run_min is not None and run_max is not None:
-            window = run_max - run_min
-            if window > 0:
-                frac = max(0.0, min(1.0, (stage_ft - run_min) / window))
-                st.progress(frac)
-                st.caption(f"Min {run_min} ft — Max {run_max} ft")
-
-    with col_hydro:
-        history = gauge.get("stage_history_24hr", [])
-        if history and run_min is not None and run_max is not None:
-            valid = [(h["timestamp_utc"], h["stage_ft"]) for h in history if h.get("stage_ft") is not None]
-            if valid:
-                ts_index = pd.to_datetime([v[0] for v in valid], utc=True)
-                stages = [v[1] for v in valid]
-                df = pd.DataFrame({
-                    "Stage (ft)": stages,
-                    f"Min ({run_min} ft)": run_min,
-                    f"Max ({run_max} ft)": run_max,
-                }, index=ts_index)
-                st.line_chart(df, height=140, use_container_width=True)
-        elif history:
-            valid = [(h["timestamp_utc"], h["stage_ft"]) for h in history if h.get("stage_ft") is not None]
-            if valid:
-                ts_index = pd.to_datetime([v[0] for v in valid], utc=True)
-                stages = [v[1] for v in valid]
-                df = pd.DataFrame({"Stage (ft)": stages}, index=ts_index)
-                st.line_chart(df, height=140, use_container_width=True)
+    # Hydrograph — tall and full-width
+    history = d["history"]
+    valid = [(h["timestamp_utc"], h["stage_ft"]) for h in history if h.get("stage_ft") is not None]
+    if valid:
+        ts_index = pd.to_datetime([v[0] for v in valid], utc=True)
+        stages   = [v[1] for v in valid]
+        if d["run_min"] is not None and d["run_max"] is not None:
+            df = pd.DataFrame({
+                "Stage (ft)":              stages,
+                f"Min ({d['run_min']} ft)": d["run_min"],
+                f"Max ({d['run_max']} ft)": d["run_max"],
+            }, index=ts_index)
         else:
-            st.caption("No hydrograph data available.")
+            df = pd.DataFrame({"Stage (ft)": stages}, index=ts_index)
+        st.line_chart(df, height=320, use_container_width=True)
+    else:
+        st.caption("No hydrograph data available.")
 
-    with col_wx:
-        temp = cc.get("temperature_f")
-        desc = cc.get("weather_description") or ""
-        wind_spd = cc.get("wind_speed_mph")
-        wind_dir = cc.get("wind_direction") or ""
-        precip_24 = weather.get("precip_last_24hr_in")
-
-        if temp is not None:
-            st.markdown(f"**{temp}°F** {desc}")
-        else:
-            st.caption(desc or "Weather unavailable")
-        if wind_spd is not None:
-            st.caption(f"Wind: {wind_spd} mph {wind_dir}")
-        if precip_24 is not None:
-            st.caption(f"Precip (24hr): {precip_24:.2f}\"")
+    # Weather row
+    cc = d["cc"]
+    wx_parts = []
+    if cc.get("wind_speed_mph") is not None:
+        wx_parts.append(f"Wind {cc['wind_speed_mph']} mph {cc.get('wind_direction','')}")
+    if d["precip_24"] is not None:
+        wx_parts.append(f"Precip 24hr: {d['precip_24']:.2f}\"")
+    if wx_parts:
+        st.caption("  ·  ".join(wx_parts))
 
     # Scout's Take
-    if short_take:
-        st.markdown(f"> {short_take}")
+    if d["short_take"]:
+        st.markdown(f"> {d['short_take']}")
 
-    # Action button row
-    btn_col1, btn_col2, btn_col3, btn_col4 = st.columns([1, 1, 1, 3])
-    with btn_col1:
+    # Action buttons
+    b1, b2, b3 = st.columns([1, 1, 4])
+    with b1:
         if st.button("Tell Me More", key=f"t2_btn_{river_id}", use_container_width=True):
             st.session_state.tier2_loading.add(river_id)
             st.rerun()
-    with btn_col2:
-        if aw_url:
-            st.link_button("AW ↗", aw_url, use_container_width=True)
-    with btn_col3:
-        if st.button("Pro 🔔", key=f"pro_btn_{river_id}", use_container_width=True):
-            show_pro_modal()
+    with b2:
+        if d["aw_url"]:
+            st.link_button("AW ↗", d["aw_url"], use_container_width=True)
 
     # Tier-2 loading and display
     if river_id in st.session_state.tier2_loading:
@@ -318,6 +370,26 @@ def render_river_card(e: dict, t1: dict, css_class: str) -> None:
         st.info(st.session_state.tier2_results[river_id])
 
     st.divider()
+
+
+def render_section(label: str, rivers: list, css_class: str) -> None:
+    """Render a collapsible section: expanded detail (if open) + 3-column preview grid."""
+    with st.expander(label, expanded=bool(rivers)):
+        if not rivers:
+            st.caption("No rivers in this category for the selected date.")
+            return
+
+        # If an expanded card belongs to this section, show it at the top
+        exp_id = st.session_state.expanded_river_id
+        exp_river = next((e for e in rivers if e["river_id"] == exp_id), None)
+        if exp_river:
+            render_expanded_card(exp_river, tier1_results[exp_id], css_class)
+
+        # 3-column preview grid
+        cols = st.columns(3)
+        for i, e in enumerate(rivers):
+            with cols[i % 3]:
+                render_preview_card(e, tier1_results[e["river_id"]], css_class)
 
 
 # ── Main layout ───────────────────────────────────────────────────────────────
@@ -451,24 +523,9 @@ not_run_rivers   = [e for e in sorted_rivers if _viability(e) == "not_runnable"]
 
 # ── Render three collapsible sections ─────────────────────────────────────────
 
-with st.expander(f"🟢 Runnable ({len(runnable_rivers)})", expanded=True):
-    if runnable_rivers:
-        for e in runnable_rivers:
-            render_river_card(e, tier1_results[e["river_id"]], "runnable")
-    else:
-        st.caption("No rivers currently in the runnable window for this date.")
-
-with st.expander(f"🟡 Watch List ({len(marginal_rivers)})", expanded=True):
-    if marginal_rivers:
-        for e in marginal_rivers:
-            render_river_card(e, tier1_results[e["river_id"]], "marginal")
-    else:
-        st.caption("No rivers in marginal condition for this date.")
-
-with st.expander(f"🔴 Not Running ({len(not_run_rivers)})", expanded=False):
-    if not_run_rivers:
-        for e in not_run_rivers:
-            render_river_card(e, tier1_results[e["river_id"]], "not-runnable")
+render_section(f"🟢 Runnable ({len(runnable_rivers)})",  runnable_rivers, "runnable")
+render_section(f"🟡 Watch List ({len(marginal_rivers)})", marginal_rivers, "marginal")
+render_section(f"🔴 Not Running ({len(not_run_rivers)})", not_run_rivers,  "not-runnable")
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 
