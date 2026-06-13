@@ -328,22 +328,20 @@ st.caption("NH whitewater conditions dashboard · For trip planning only — alw
 
 # Date selector
 today = date.today()
-day_labels = ["Today"] + [f"Day +{i}" for i in range(1, 8)]
+day_dates = [today + timedelta(days=i) for i in range(8)]
+day_labels = [d.strftime("%a, %m/%d/%y") for d in day_dates]
+day_labels[0] = f"Today  {today.strftime('%m/%d/%y')}"
+
 selected_label = st.segmented_control(
     "Target paddling date",
     options=day_labels,
-    default="Today",
+    default=day_labels[0],
     key="date_selector",
 )
-day_offset = day_labels.index(selected_label) if selected_label else 0
-target_date = today + timedelta(days=day_offset)
+day_offset = day_labels.index(selected_label) if selected_label in day_labels else 0
+target_date = day_dates[day_offset]
 
-target_label = (
-    "Today" if day_offset == 0
-    else f"Tomorrow ({target_date.strftime('%A, %B %-d')})" if day_offset == 1
-    else target_date.strftime("%A, %B %-d")
-)
-st.caption(f"Showing conditions for: **{target_label}**")
+st.caption(f"Showing conditions for: **{target_date.strftime('%A, %B %-d, %Y')}**")
 
 # Load telemetry
 all_conditions = _load_conditions()
