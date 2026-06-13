@@ -335,10 +335,15 @@ day_labels[0] = f"Today  {today.strftime('%m/%d/%y')}"
 selected_label = st.segmented_control(
     "Target paddling date",
     options=day_labels,
-    default=day_labels[0],
+    default=None,
     key="date_selector",
 )
-day_offset = day_labels.index(selected_label) if selected_label in day_labels else 0
+
+if selected_label is None:
+    st.info("👆 Select a date above to load river conditions.")
+    st.stop()
+
+day_offset = day_labels.index(selected_label)
 target_date = day_dates[day_offset]
 
 st.caption(f"Showing conditions for: **{target_date.strftime('%A, %B %-d, %Y')}**")
