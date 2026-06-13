@@ -1,0 +1,11 @@
+# Secrets — never commit this
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# macOS
+.DS_Store
